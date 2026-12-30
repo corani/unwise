@@ -82,9 +82,8 @@ func newTableWriter(ctx context.Context) *tableWriter {
 	width, _, err := term.GetSize(int(os.Stdout.Fd())) //nolint:gosec // integer overflow warnings are inevitable because of argument types
 	if err != nil {
 		log.Warn().Err(err).Msg("failed to get terminal size")
-	} else {
-		tbl.SetOutputMirror(os.Stdout)
 	}
+	tbl.SetOutputMirror(os.Stdout)
 
 	tbl.SetTitle("Deprecations")
 	tbl.Style().Title.Align = text.AlignCenter
@@ -115,10 +114,15 @@ func (t *tableWriter) Append(depType string, msg string) {
 		return
 	}
 	t.seenMessages[msg] = struct{}{}
+	// The terminal width is unknown when stdout isn't a terminal, and
+	// WrapSoft returns an empty string for a non-positive width.
+	if t.messageWrapWidth > 0 {
+		msg = text.WrapSoft(msg, t.messageWrapWidth)
+	}
 	t.tbl.AppendRow(table.Row{
 		fmt.Sprintf("%d", t.idx),
 		depType,
-		text.WrapSoft(msg, t.messageWrapWidth),
+		msg,
 	})
 	t.idx++
 }
@@ -207,7 +211,7 @@ func run(ctx context.Context, confPathStr string, v3ConfPath string) error {
 	outFile := v3ConfPath
 	file, err := os.Create(outFile)
 	if err != nil {
-		return fmt.Errorf("opening .mockery_v3.yml: %w", err)
+		return fmt.Errorf("creating v3 config: %w", err)
 	}
 	defer file.Close()
 
@@ -217,7 +221,7 @@ func run(ctx context.Context, confPathStr string, v3ConfPath string) error {
 
 	log.Info().Str("v3-config", outFile).Msg("writing v3 config")
 	if err := encoder.Encode(v3); err != nil {
-		return fmt.Errorf("encoding .mockery_v3.yml: %w", err)
+		return fmt.Errorf("encoding v3 config: %w", err)
 	}
 
 	if len(tbl.seenMessages) != 0 {
@@ -399,6 +403,7 @@ func migrateConfig(
 	if v2Config.FailOnMissing != nil && !*v2Config.FailOnMissing {
 		tbl.Append("deprecated-parameter", "`fail-on-missing` is permanently set to True in v3.")
 	}
+	v3.FileName = migrateTemplateVariables(v2Config.FileName)
 	// inpackage: deleted, should work automatically.
 	if v2Config.InPackageSuffix != nil {
 		tbl.Append("deprecated-parameter", "`inpackage-suffix` is no longer supported in v3.")
